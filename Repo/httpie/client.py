@@ -47,45 +47,49 @@ def collect_messages(
         )
         httpie_session_headers = httpie_session.headers
 
-    default_headers = make_default_headers(args)
-    if httpie_session_headers:
-        default_headers.update(httpie_session_headers)
-
     request_kwargs = make_request_kwargs(
         args=args,
-        base_headers=default_headers,
+        base_headers=httpie_session_headers,
         request_body_read_callback=request_body_read_callback
     )
     send_kwargs = make_send_kwargs(args)
     send_kwargs_mergeable_from_env = make_send_kwargs_mergeable_from_env(args)
-
     requests_session = build_requests_session(
         ssl_version=args.ssl_version,
         ciphers=args.ciphers,
-        verify=args.verify if args.verify is not None else True
+        verify=bool(send_kwargs_mergeable_from_env['verify'])
     )
 
     if httpie_session:
+        httpie_session.update_headers(request_kwargs['headers'])
+        requests_session.cookies = httpie_session.cookies
         if args.auth_plugin:
+            # Save auth from CLI to HTTPie session.
             httpie_session.auth = {
                 'type': args.auth_plugin.auth_type,
                 'raw_auth': args.auth_plugin.raw_auth,
             }
         elif httpie_session.auth:
+            # Apply auth from HTTPie session
             request_kwargs['auth'] = httpie_session.auth
 
     if args.debug:
+        # TODO: reflect the split between request and send kwargs.
         dump_request(request_kwargs)
 
     request = requests.Request(**request_kwargs)
     prepared_request = requests_session.prepare_request(request)
-
-    # Apply missing repeated headers
-    apply_missing_repeated_headers(
-        prepared_request=prepared_request,
-        original_headers=request_kwargs['headers']
-    )
-
+    apply_missing_repeated_headers(prepared_request, request.headers)
+    if args.path_as_is:
+        prepared_request.url = ensure_path_as_is(
+            orig_url=args.url,
+            prepped_url=prepared_request.url,
+        )
+    if args.compress and prepared_request.body:
+        compress_request(
+            request=prepared_request,
+            always=args.compress > 1,
+        )
     response_count = 0
     expired_cookies = []
     while prepared_request:
@@ -102,19 +106,29 @@ def collect_messages(
                     **send_kwargs,
                 )
 
-            expired_cookies = []
+            expired_cookies += get_expired_cookies(
+                response.headers.get('Set-Cookie', '')
+            )
 
             response_count += 1
             if response.next:
+                if args.max_redirects and response_count == args.max_redirects:
+                    raise requests.TooManyRedirects
                 if args.follow:
                     prepared_request = response.next
+                    if args.all:
+                        yield response
                     continue
             yield response
         break
 
     if httpie_session:
-        httpie_session.cookies = requests_session.cookies
-        if args.session and not args.session_read_only:
+        if httpie_session.is_new() or not args.session_read_only:
+            httpie_session.cookies = requests_session.cookies
+            httpie_session.remove_cookies(
+                # TODO: take path & domain into account?
+                cookie['name'] for cookie in expired_cookies
+            )
             httpie_session.save()
 
 
