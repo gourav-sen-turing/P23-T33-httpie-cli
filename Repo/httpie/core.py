@@ -140,41 +140,20 @@ def program(args: argparse.Namespace, env: Environment) -> ExitStatus:
     """
     exit_status = ExitStatus.SUCCESS
 
-    # Handle downloads
-    if getattr(args, 'download', False):
-        downloader = Downloader(args=args, env=env)
-        exit_status = downloader.start()
-        return exit_status
+    final_response = None
+    for message in collect_messages(args=args, config_dir=env.config_dir):
+        if isinstance(message, requests.Response):
+            final_response = message
 
-    # Collect messages
-    responses = list(collect_messages(args=args, env=env))
-
-    # Handle the response
-    if args.output_file:
-        # Save to file
-        with open(args.output_file, 'wb') as f:
-            for response in responses:
-                if isinstance(response, requests.Response):
-                    for chunk in response.iter_content(chunk_size=8192):
-                        f.write(chunk)
-    else:
-        # Print to stdout
-        for message in responses:
-            write_message(
-                args=args,
-                env=env,
-                requests_message=message,
-                with_body=get_output_options(args, message)[1],
-                with_headers=get_output_options(args, message)[0],
+        if not args.quiet:
+            write_stream(
+                stream=message,
+                outfile=env.stdout,
+                flush=True,
             )
 
-    # Check status if needed
-    if args.check_status and responses:
-        for response in responses:
-            if isinstance(response, requests.Response):
-                exit_status = http_status_to_exit_status(response.status_code)
-                if exit_status != ExitStatus.SUCCESS:
-                    break
+    if final_response and args.check_status:
+        exit_status = http_status_to_exit_status(final_response.status_code)
 
     return exit_status
 
