@@ -51,8 +51,8 @@ def main(args: List[Union[str, bytes]] = sys.argv, env=Environment()) -> ExitSta
 
     try:
         parsed_args = parser.parse_args(
+            env,
             args=args,
-            env=env,
         )
         parsed_args.follow = False
         parsed_args.check_status = True
