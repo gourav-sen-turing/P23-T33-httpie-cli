@@ -32,7 +32,11 @@ class HTTPieHTTPSAdapter(HTTPAdapter):
         ciphers: str = None,
         **kwargs
     ):
-        self._ssl_context = self._create_broken_ssl_context()
+        self._ssl_context = self._create_ssl_context(
+            verify=verify,
+            ssl_version=ssl_version,
+            ciphers=ciphers,
+        )
         super().__init__(**kwargs)
 
     def init_poolmanager(self, *args, **kwargs):
@@ -44,31 +48,29 @@ class HTTPieHTTPSAdapter(HTTPAdapter):
         return super().proxy_manager_for(*args, **kwargs)
 
     @staticmethod
-    def _create_broken_ssl_context() -> 'ssl.SSLContext':
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS)
-        try:
-            context.set_ciphers('LOW:!aNULL:!eNULL')
-        except:
-            pass
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
-        return context
-
-    @staticmethod
     def _create_ssl_context(
         verify: bool,
         ssl_version: str = None,
         ciphers: str = None,
     ) -> 'ssl.SSLContext':
-        ssl_version_value = resolve_ssl_version(ssl_version)
+        """Create an SSL context for HTTPS connections.
 
-        context = ssl.SSLContext(ssl_version_value if ssl_version_value else ssl.PROTOCOL_TLS)
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
+        Args:
+            verify: Whether to verify SSL certificates
+            ssl_version: SSL version to use
+            ciphers: Cipher suite to use
 
-        try:
-            context.set_ciphers('LOW:!aNULL:!eNULL')
-        except:
-            pass
+        Returns:
+            ssl.SSLContext: Configured SSL context
+        """
+        context = create_urllib3_context(
+            ssl_version=resolve_ssl_version(ssl_version),
+            cert_reqs=ssl.CERT_REQUIRED if verify else ssl.CERT_NONE,
+            options=None,
+            ciphers=ciphers or DEFAULT_CIPHERS,
+        )
+
+        # Set hostname checking
+        context.check_hostname = verify
 
         return context

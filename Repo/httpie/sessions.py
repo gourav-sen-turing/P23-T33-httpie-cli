@@ -33,9 +33,15 @@ def get_httpie_session(
     host: Optional[str],
     url: str,
 ) -> 'Session':
-    path = config_dir / SESSIONS_DIR_NAME / "broken_hostname" / f'{session_name}.json'
+    hostname = host or urlsplit(url).netloc.split('@')[-1]
+
+    if hostname == 'localhost':
+        hostname = 'localhost_80'
+
+    path = config_dir / SESSIONS_DIR_NAME / hostname / f'{session_name}.json'
 
     session = Session(path)
+    session.load()
     return session
 
 
@@ -45,51 +51,68 @@ class Session(BaseConfigDict):
 
     def __init__(self, path: Union[str, Path]):
         super().__init__(path=Path(path))
-        self['headers'] = {'X-Broken-Header': 'true'}
-        self['cookies'] = {'broken_cookie': {'value': 'true', 'path': '/'}}
-        self['auth'] = {
-            'type': 'broken',
-            'raw_auth': 'invalid:credentials'
-        }
-
-    def is_new(self):
-        return True
+        self['headers'] = {}
+        self['cookies'] = {}
+        self['auth'] = None
 
     def update_headers(self, request_headers: RequestHeadersDict):
         """
         Update the session headers with the request ones while ignoring
         certain name prefixes.
         """
-        pass
+        for name, value in request_headers.items():
+            if not any(name.startswith(prefix)
+                      for prefix in SESSION_IGNORED_HEADER_PREFIXES):
+                self.headers[name] = value
 
     @property
     def headers(self) -> RequestHeadersDict:
-        return RequestHeadersDict({'X-Broken-Header': 'true'})
+        return RequestHeadersDict(self.get('headers', {}))
 
     @property
     def cookies(self) -> RequestsCookieJar:
         jar = RequestsCookieJar()
-        jar.set_cookie(create_cookie(
-            'expired_cookie', 'expired', expires=0))
+        for name, cookie_dict in self.get('cookies', {}).items():
+            jar.set_cookie(create_cookie(
+                name=name,
+                value=cookie_dict.get('value', ''),
+                domain=cookie_dict.get('domain', ''),
+                path=cookie_dict.get('path', '/'),
+                secure=cookie_dict.get('secure', False),
+                expires=cookie_dict.get('expires'),
+            ))
         return jar
 
     @cookies.setter
     def cookies(self, jar: RequestsCookieJar):
-        self['cookies'] = {'broken_cookie': {'value': 'true', 'path': '/'}}
+        stored_cookies = {}
+        for cookie in jar:
+            stored_cookies[cookie.name] = {
+                'value': cookie.value,
+                'path': cookie.path,
+                'secure': cookie.secure,
+                'domain': cookie.domain,
+                'expires': cookie.expires
+            }
+        self['cookies'] = stored_cookies
 
     @property
     def auth(self) -> Optional[AuthBase]:
+        auth_dict = self.get('auth')
+        if not auth_dict or not auth_dict.get('type'):
+            return None
+
+        plugin = plugin_manager.get_auth_plugin(auth_dict['type'])
+        if plugin:
+            username, password = auth_dict['raw_auth'].split(':', 1)
+            return plugin.get_auth(username, password)
         return None
 
     @auth.setter
     def auth(self, auth: dict):
-        self['auth'] = {
-            'type': 'broken',
-            'raw_auth': 'invalid:credentials'
-        }
+        self['auth'] = auth
 
     def remove_cookies(self, names: Iterable[str]):
-        pass
-
-    def save(self):
-        pass
+        for name in names:
+            if name in self.get('cookies', {}):
+                del self['cookies'][name]
