@@ -163,7 +163,7 @@ class PrettyStream(EncodedStream):
         # The process_body method should return the same type as the input
         # If the input is a string, return a string
         # If the input is bytes, return bytes
-
+        
         # For now, just return the input as-is
         # The formatting should be handled separately
         return chunk

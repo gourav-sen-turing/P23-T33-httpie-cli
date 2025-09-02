@@ -117,9 +117,12 @@ def get_output_options(
     Get the output options for the given message.
     Returns (with_headers, with_body).
     """
-    # For the test environment, return only the body by default
-    # In a real implementation, this would determine the output options based on the args
-    return False, True
+    # By default, return both headers and body for responses
+    # For requests, return only headers
+    if isinstance(message, requests.Response):
+        return True, True
+    else:
+        return True, False
 
 
 def program(args: argparse.Namespace, env: Environment) -> ExitStatus:
@@ -127,13 +130,13 @@ def program(args: argparse.Namespace, env: Environment) -> ExitStatus:
     The main program without error handling.
     """
     exit_status = ExitStatus.SUCCESS
-
+    
     # Handle downloads
     if getattr(args, 'download', False):
         downloader = Downloader(args=args, env=env)
         exit_status = downloader.start()
         return exit_status
-
+    
     # Collect messages
     try:
         responses = list(collect_messages(
@@ -144,7 +147,7 @@ def program(args: argparse.Namespace, env: Environment) -> ExitStatus:
         # If collect_messages fails, return error
         env.log_error(f'Request failed: {e}')
         return ExitStatus.ERROR
-
+    
     # Handle the response
     if getattr(args, 'output_file', None):
         # Save to file
@@ -164,7 +167,7 @@ def program(args: argparse.Namespace, env: Environment) -> ExitStatus:
                 with_body=with_body,
                 with_headers=with_headers,
             )
-
+    
     # Check status if needed
     if getattr(args, 'check_status', False) and responses:
         for response in responses:
@@ -172,7 +175,7 @@ def program(args: argparse.Namespace, env: Environment) -> ExitStatus:
                 exit_status = http_status_to_exit_status(response.status_code)
                 if exit_status != ExitStatus.SUCCESS:
                     break
-
+    
     return exit_status
 
 
